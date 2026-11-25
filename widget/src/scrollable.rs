@@ -91,6 +91,8 @@ where
     auto_scroll: bool,
     smooth_scroll: bool,
     click_to_scroll: bool,
+    // Fork (rust-libs): follow the end while the view is at it (see `stick_to_end`).
+    stick_to_end: bool,
     content: W,
     on_scroll: Option<Box<dyn Fn(Scroll) -> Action<Message> + 'a>>,
     class: Theme::Class<'a>,
@@ -113,6 +115,7 @@ where
             height: Length::Fit,
             direction: direction.into(),
             auto_scroll: false,
+            stick_to_end: false,
             smooth_scroll: true,
             click_to_scroll: false,
             content,
@@ -256,6 +259,17 @@ where
     /// By default, it is disabled.
     pub fn auto_scroll(mut self, auto_scroll: bool) -> Self {
         self.auto_scroll = auto_scroll;
+        self
+    }
+
+    /// Fork (rust-libs): sets whether the [`Scrollable`] follows the end of its content vertically,
+    /// like a chat or a log: it starts at the end and stays there as the content grows, while the
+    /// view is at the end. Scrolled away from the end, it keeps what is shown in place; scrolled
+    /// back to the end, it follows again.
+    ///
+    /// By default, it is disabled.
+    pub fn stick_to_end(mut self, stick_to_end: bool) -> Self {
+        self.stick_to_end = stick_to_end;
         self
     }
 
@@ -481,7 +495,14 @@ where
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State::new())
+        let mut state = State::new();
+
+        // Fork (rust-libs): a sticky scrollable starts at the end.
+        if self.stick_to_end {
+            state.offset_y = Offset::Relative(1.0);
+        }
+
+        tree::State::new(state)
     }
 
     fn diff(&mut self, tree: &mut Tree) {
@@ -666,6 +687,11 @@ where
             self.smooth_scroll,
             self.click_to_scroll,
         );
+
+        // Fork (rust-libs): at the end, a sticky scrollable follows it; elsewhere it stays put.
+        if self.stick_to_end {
+            state.stick_to_end(bounds.height, content.height);
+        }
 
         if let Some(scroll) = interact.scroll
             && let Some(on_scroll) = &self.on_scroll
@@ -1822,6 +1848,18 @@ const AUTOSCROLL_DEADZONE: f32 = 20.0;
 const AUTOSCROLL_SMOOTHNESS: f32 = 1.5;
 
 impl State {
+    /// Fork (rust-libs): turns a vertical offset at the end into one that follows the end as the
+    /// content grows (relative 1.0), and leaves any other offset as it is.
+    fn stick_to_end(&mut self, viewport: f32, content: f32) {
+        let end = (content - viewport).max(0.0);
+
+        if let Offset::Absolute(offset) = self.offset_y
+            && offset >= end - 0.5
+        {
+            self.offset_y = Offset::Relative(1.0);
+        }
+    }
+
     /// The distance (in pixels) of a rail click's initial page step, given
     /// the length of the scrollable viewport.
     fn rail_page_step(viewport: f32) -> f32 {
