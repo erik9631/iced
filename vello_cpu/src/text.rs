@@ -253,6 +253,8 @@ struct GlyphCache {
         (Arc<vello_cpu::Pixmap>, cosmic_text::Placement),
     >,
     recently_used: FxHashSet<(cosmic_text::CacheKey, [u8; 3])>,
+    // Glyphs without an image (a space), so they aren't scaled again every frame.
+    empty: FxHashSet<cosmic_text::CacheKey>,
     trim_count: usize,
 }
 
@@ -278,13 +280,22 @@ impl GlyphCache {
         let key = (cache_key, [r, g, b]);
 
         if let hash_map::Entry::Vacant(entry) = self.entries.entry(key) {
+            // A glyph known to have no image is skipped without scaling it again.
+            if self.empty.contains(&cache_key) {
+                return None;
+            }
+
             // TODO: Outline support
-            let image = swash.get_image_uncached(font_system, cache_key)?;
+            let Some(image) = swash.get_image_uncached(font_system, cache_key) else {
+                let _ = self.empty.insert(cache_key);
+                return None;
+            };
 
             let width = image.placement.width as u16;
             let height = image.placement.height as u16;
 
             if width == 0 || height == 0 {
+                let _ = self.empty.insert(cache_key);
                 return None;
             }
 
@@ -369,6 +380,7 @@ impl GlyphCache {
                 .retain(|key, _| self.recently_used.contains(key));
 
             self.recently_used.clear();
+            self.empty.clear();
 
             self.entries.shrink_to(Self::CAPACITY_LIMIT);
             self.recently_used.shrink_to(Self::CAPACITY_LIMIT);
