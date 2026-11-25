@@ -205,6 +205,8 @@ where
 struct State<Link, P: Paragraph> {
     spans: Vec<Span<'static, Link>>,
     span_pressed: Option<usize>,
+    // Fork (rust-libs): where a link was pressed, so a selectable text can tell a click from a drag.
+    press_position: Option<Point>,
     paragraph: P,
 }
 
@@ -230,6 +232,7 @@ where
         tree::State::new(State::<Link, _> {
             spans: Vec::new(),
             span_pressed: None,
+            press_position: None,
             paragraph: Renderer::Paragraph::default(),
         })
     }
@@ -440,7 +443,13 @@ where
 
                 if self.hovered_link.is_some() {
                     state.span_pressed = self.hovered_link;
-                    shell.capture_event();
+                    state.press_position = cursor.position();
+
+                    // Fork (rust-libs): a selectable text leaves the press uncaptured, so the
+                    // runtime can start a selection on a link too.
+                    if !self.selectable {
+                        shell.capture_event();
+                    }
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
@@ -452,8 +461,16 @@ where
                     .state
                     .downcast_mut::<State<Link, Renderer::Paragraph>>();
 
+                // Fork (rust-libs): in a selectable text, a press dragged further than a few pixels
+                // was a selection, not a click.
+                let dragged = self.selectable
+                    && matches!(
+                        (state.press_position, cursor.position()),
+                        (Some(start), Some(end)) if start.distance(end) > 4.0
+                    );
+
                 match state.span_pressed {
-                    Some(span) if Some(span) == self.hovered_link => {
+                    Some(span) if Some(span) == self.hovered_link && !dragged => {
                         if let Some(link) = self
                             .spans
                             .as_ref()
@@ -468,6 +485,7 @@ where
                 }
 
                 state.span_pressed = None;
+                state.press_position = None;
             }
             _ => {}
         }
